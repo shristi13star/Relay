@@ -91,6 +91,40 @@ app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext 
         .OrderBy(t => t.TaskKey).ToListAsync();
     return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString() });
 });
+app.MapPost("/internal/v1/tasks/claim", async (ClaimRequest req, RelayDbContext db) =>
+{
+    var task = await db.TaskRuns.AsNoTracking()
+        .FirstOrDefaultAsync(t => t.Status == TaskRunStatus.Ready);
+    if (task is null) return Results.NoContent();
+
+    var token = Guid.NewGuid();
+    var rows = await db.TaskRuns
+        .Where(t => t.Id == task.Id && t.Status == TaskRunStatus.Ready)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.Status, TaskRunStatus.Running)
+            .SetProperty(t => t.WorkerId, req.WorkerId)
+            .SetProperty(t => t.LeaseToken, token));
+
+    return rows == 1
+        ? Results.Ok(new { task.Id, task.TaskKey, LeaseToken = token })
+        : Results.NoContent();   // another worker won
+});
+
+async Task<IResult> Report(Guid id, Guid token, TaskRunStatus result, RelayDbContext db)
+{
+    var rows = await db.TaskRuns
+        .Where(t => t.Id == id && t.Status == TaskRunStatus.Running && t.LeaseToken == token)
+        .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, result));
+    return rows == 1 ? Results.Ok() : Results.Conflict();
+}
+
+app.MapPost("/internal/v1/tasks/{id:guid}/complete",
+    (Guid id, ReportRequest req, RelayDbContext db) =>
+        Report(id, req.LeaseToken, TaskRunStatus.Succeeded, db));
+
+app.MapPost("/internal/v1/tasks/{id:guid}/fail",
+    (Guid id, ReportRequest req, RelayDbContext db) =>
+        Report(id, req.LeaseToken, TaskRunStatus.Failed, db));
 app.Run();
 
 record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)

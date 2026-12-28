@@ -37,21 +37,10 @@ public class SchedulerService(IServiceScopeFactory scopes, ILogger<SchedulerServ
             }
             await db.SaveChangesAsync(ct);
 
-            foreach (var task in tasks.Where(t => t.Status == TaskRunStatus.Ready))
+                        var failed = tasks.Any(t => t.Status == TaskRunStatus.Failed);
+            if (failed || tasks.All(t => t.Status == TaskRunStatus.Succeeded))
             {
-                task.MoveTo(TaskRunStatus.Running);
-                await db.SaveChangesAsync(ct);
-
-                log.LogInformation("Running task {Key}", task.TaskKey);
-                await Task.Delay(2000, ct);   // dummy handler: pretend to work
-
-                task.MoveTo(TaskRunStatus.Succeeded);
-                await db.SaveChangesAsync(ct);
-            }
-
-            if (tasks.All(t => t.Status == TaskRunStatus.Succeeded))
-            {
-                run.Status = RunStatus.Succeeded;
+                run.Status = failed ? RunStatus.Failed : RunStatus.Succeeded;
                 run.FinishedAt = DateTime.UtcNow;
                 await db.SaveChangesAsync(ct);
             }
