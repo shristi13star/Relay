@@ -11,6 +11,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddDbContext<RelayDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Relay")));
 
+builder.Services.AddHostedService<SchedulerService>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -59,6 +60,36 @@ app.MapPost("/api/v1/workflows", async (WorkflowDefinition def, RelayDbContext d
     db.Add(saved);
     await db.SaveChangesAsync();
     return Results.Ok(new { saved.Id, saved.Version });
+});
+app.MapPost("/api/v1/workflows/{id:guid}/runs", async (Guid id, RelayDbContext db) =>
+{
+    var version = await db.WorkflowVersions.FindAsync(id);
+    if (version is null) return Results.NotFound();
+
+    var def = JsonSerializer.Deserialize<WorkflowDefinition>(version.DefinitionJson)!;
+    var run = new WorkflowRun
+    {
+        Id = Guid.NewGuid(), WorkflowVersionId = id,
+        Status = RunStatus.Running, StartedAt = DateTime.UtcNow
+    };
+    db.Add(run);
+
+    foreach (var t in def.Tasks!)
+        db.Add(new TaskRun
+        {
+            Id = Guid.NewGuid(), WorkflowRunId = run.Id,
+            TaskKey = t.Key, Status = TaskRunStatus.Pending
+        });
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new { runId = run.Id });
+});
+
+app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext db) =>
+{
+    var tasks = await db.TaskRuns.Where(t => t.WorkflowRunId == runId)
+        .OrderBy(t => t.TaskKey).ToListAsync();
+    return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString() });
 });
 app.Run();
 
