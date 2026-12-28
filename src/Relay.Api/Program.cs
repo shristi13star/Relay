@@ -1,4 +1,6 @@
-
+using System.Text.Json;
+using Relay.Application;
+using Relay.Domain;
 using Microsoft.EntityFrameworkCore;
 using Relay.Infrastructure;
 
@@ -37,7 +39,27 @@ app.MapGet("/weatherforecast", () =>
     return forecast;
 })
 .WithName("GetWeatherForecast");
+app.MapPost("/api/v1/workflows", async (WorkflowDefinition def, RelayDbContext db) =>
+{
+    // 1. reject broken workflows
+    var error = WorkflowValidator.Validate(def);
+    if (error is not null) return Results.BadRequest(new { error });
 
+    // 2. same name again = next version
+    var last = await db.WorkflowVersions
+        .Where(w => w.Name == def.Name)
+        .MaxAsync(w => (int?)w.Version) ?? 0;
+
+    // 3. save
+    var saved = new WorkflowVersion
+    {
+        Id = Guid.NewGuid(), Name = def.Name, Version = last + 1,
+        DefinitionJson = JsonSerializer.Serialize(def)
+    };
+    db.Add(saved);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { saved.Id, saved.Version });
+});
 app.Run();
 
 record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
