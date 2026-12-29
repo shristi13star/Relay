@@ -12,6 +12,7 @@ builder.Services.AddDbContext<RelayDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Relay")));
 
 builder.Services.AddHostedService<SchedulerService>();
+builder.Services.AddSingleton<TaskPublisher>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
@@ -91,23 +92,23 @@ app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext 
         .OrderBy(t => t.TaskKey).ToListAsync();
     return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString() });
 });
-app.MapPost("/internal/v1/tasks/claim", async (ClaimRequest req, RelayDbContext db) =>
+app.MapPost("/internal/v1/tasks/{id:guid}/claim",
+    async (Guid id, ClaimRequest req, RelayDbContext db) =>
 {
-    var task = await db.TaskRuns.AsNoTracking()
-        .FirstOrDefaultAsync(t => t.Status == TaskRunStatus.Ready);
-    if (task is null) return Results.NoContent();
-
     var token = Guid.NewGuid();
+
+    // only succeeds if the task is still Ready
     var rows = await db.TaskRuns
-        .Where(t => t.Id == task.Id && t.Status == TaskRunStatus.Ready)
+        .Where(t => t.Id == id && t.Status == TaskRunStatus.Ready)
         .ExecuteUpdateAsync(s => s
             .SetProperty(t => t.Status, TaskRunStatus.Running)
             .SetProperty(t => t.WorkerId, req.WorkerId)
             .SetProperty(t => t.LeaseToken, token));
 
-    return rows == 1
-        ? Results.Ok(new { task.Id, task.TaskKey, LeaseToken = token })
-        : Results.NoContent();   // another worker won
+    if (rows == 0) return Results.NoContent();   // duplicate or already taken
+
+    var task = await db.TaskRuns.AsNoTracking().SingleAsync(t => t.Id == id);
+    return Results.Ok(new { task.Id, task.TaskKey, LeaseToken = token });
 });
 
 async Task<IResult> Report(Guid id, Guid token, TaskRunStatus result, RelayDbContext db)
