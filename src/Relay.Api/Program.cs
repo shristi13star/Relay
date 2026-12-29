@@ -13,6 +13,7 @@ builder.Services.AddDbContext<RelayDbContext>(options =>
 
 builder.Services.AddHostedService<SchedulerService>();
 builder.Services.AddSingleton<TaskPublisher>();
+builder.Services.AddHostedService<OutboxPublisherService>();
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.

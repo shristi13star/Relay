@@ -12,7 +12,8 @@ public class TaskPublisher : IAsyncDisposable
         {
             var factory = new ConnectionFactory { HostName = "localhost" };
             connection = await factory.CreateConnectionAsync(ct);
-            channel = await connection.CreateChannelAsync(cancellationToken: ct);
+            channel = await connection.CreateChannelAsync(
+    new CreateChannelOptions(true, true), cancellationToken: ct);
             await channel.QueueDeclareAsync("tasks", durable: true,
                 exclusive: false, autoDelete: false, cancellationToken: ct);
         }

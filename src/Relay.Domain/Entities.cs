@@ -40,3 +40,10 @@ public class TaskAttempt
     public DateTime? FinishedAt { get; set; }
     public string? Error { get; set; }
 }
+public class OutboxEvent
+{
+    public Guid Id { get; set; }
+    public Guid TaskRunId { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime? PublishedAt { get; set; }   // null = not sent yet
+}

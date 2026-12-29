@@ -10,8 +10,10 @@ public class RelayDbContext(DbContextOptions<RelayDbContext> options) : DbContex
     public DbSet<TaskRun> TaskRuns => Set<TaskRun>();
     public DbSet<TaskAttempt> TaskAttempts => Set<TaskAttempt>();
 
+    public DbSet<OutboxEvent> OutboxEvents => Set<OutboxEvent>();
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<OutboxEvent>().HasIndex(x => new { x.PublishedAt, x.CreatedAt });
         b.Entity<WorkflowVersion>(e =>
         {
             e.HasIndex(x => new { x.Name, x.Version }).IsUnique();
