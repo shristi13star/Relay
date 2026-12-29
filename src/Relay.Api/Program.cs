@@ -62,13 +62,6 @@ app.MapPost("/api/v1/workflows/{id:guid}/runs", async (Guid id, RelayDbContext d
     return Results.Ok(new { runId = run.Id });
 });
 
-app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext db) =>
-{
-    var tasks = await db.TaskRuns.Where(t => t.WorkflowRunId == runId)
-        .OrderBy(t => t.TaskKey).ToListAsync();
-    return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString(), t.AttemptCount });
-});
-
 // ---------- worker API ----------
 
 app.MapPost("/internal/v1/tasks/{id:guid}/claim",
@@ -146,5 +139,29 @@ app.MapPost("/internal/v1/tasks/{id:guid}/complete",
 
 app.MapPost("/internal/v1/tasks/{id:guid}/fail",
     (Guid id, ReportRequest req, RelayDbContext db) => Report(id, req, false, db));
+app.MapGet("/api/v1/runs", async (RelayDbContext db) =>
+{
+    var runs = await (
+        from r in db.WorkflowRuns
+        join v in db.WorkflowVersions on r.WorkflowVersionId equals v.Id
+        orderby r.StartedAt descending
+        select new { r.Id, v.Name, r.Status, r.StartedAt })
+        .Take(20).ToListAsync();
+
+    return runs.Select(r => new { r.Id, r.Name, Status = r.Status.ToString(), r.StartedAt });
+});
+
+app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext db) =>
+{
+    var tasks = await db.TaskRuns.Where(t => t.WorkflowRunId == runId)
+        .OrderBy(t => t.TaskKey).ToListAsync();
+    return tasks.Select(t => new { t.Id, t.TaskKey, Status = t.Status.ToString(), t.AttemptCount });
+});
+
+app.MapGet("/api/v1/tasks/{taskId:guid}/attempts", async (Guid taskId, RelayDbContext db) =>
+    await db.TaskAttempts.Where(a => a.TaskRunId == taskId)
+        .OrderBy(a => a.AttemptNumber)
+        .Select(a => new { a.AttemptNumber, a.StartedAt, a.FinishedAt, a.Error })
+        .ToListAsync());
 
 app.Run();

@@ -1,0 +1,10 @@
+body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; }
+main { max-width: 900px; margin: 0 auto; padding: 24px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid #333; }
+.Succeeded { color: #4ade80; }
+.Failed { color: #f87171; }
+.Running { color: #60a5fa; }
+.RetryWait { color: #fbbf24; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: #222; }
