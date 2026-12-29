@@ -79,6 +79,9 @@ namespace Relay.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("AvailableAt")
                         .HasColumnType("timestamp with time zone");
 

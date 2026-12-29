@@ -29,6 +29,7 @@ public class TaskRun
     public string? WorkerId { get; set; }
     public Guid? LeaseToken { get; set; }
     public DateTime? LeaseExpiresAt { get; set; }
+    public int AttemptCount { get; set; }
 }
 
 public class TaskAttempt

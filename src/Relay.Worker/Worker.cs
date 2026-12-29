@@ -20,7 +20,7 @@ public class Worker(ILogger<Worker> log) : BackgroundService
         await using var channel = await connection.CreateChannelAsync(cancellationToken: ct);
         await channel.QueueDeclareAsync("tasks", durable: true,
             exclusive: false, autoDelete: false, cancellationToken: ct);
-        await channel.BasicQosAsync(0, 1, false, ct);   // one message at a time
+        await channel.BasicQosAsync(0, 1, false, ct);
 
         var consumer = new AsyncEventingBasicConsumer(channel);
         consumer.ReceivedAsync += async (_, msg) =>
@@ -49,15 +49,50 @@ public class Worker(ILogger<Worker> log) : BackgroundService
         var res = await api.PostAsJsonAsync(
             $"/internal/v1/tasks/{taskId}/claim", new { workerId }, ct);
         res.EnsureSuccessStatusCode();
-        if (res.StatusCode == HttpStatusCode.NoContent) return;   // already taken
+        if (res.StatusCode == HttpStatusCode.NoContent) return;
 
         var claim = (await res.Content.ReadFromJsonAsync<Claim>(ct))!;
         log.LogInformation("{Worker} running {Key}", workerId, claim.TaskKey);
-        await Task.Delay(5000, ct);   // dummy work
 
-        var done = await api.PostAsJsonAsync(
-            $"/internal/v1/tasks/{claim.Id}/complete", new { claim.LeaseToken }, ct);
-        done.EnsureSuccessStatusCode();
-        log.LogInformation("{Worker} finished {Key}", workerId, claim.TaskKey);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var heartbeat = HeartbeatAsync(claim, stop);
+        string? error = null;
+        try
+        {
+            await Task.Delay(20000, stop.Token);   // dummy work
+            if (claim.TaskKey.StartsWith("fail")) throw new Exception("Simulated failure");
+        }
+        catch (Exception ex) when (!stop.IsCancellationRequested)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            stop.Cancel();
+            await heartbeat;
+        }
+
+        var action = error is null ? "complete" : "fail";
+        var report = await api.PostAsJsonAsync(
+            $"/internal/v1/tasks/{claim.Id}/{action}", new { claim.LeaseToken, error }, ct);
+        if (report.StatusCode != HttpStatusCode.Conflict) report.EnsureSuccessStatusCode();
+        log.LogInformation("{Worker} {Key}: {Action} ({Code})",
+            workerId, claim.TaskKey, action, (int)report.StatusCode);
+    }
+
+    private async Task HeartbeatAsync(Claim claim, CancellationTokenSource stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(5000, stop.Token);
+                var res = await api.PostAsJsonAsync($"/internal/v1/tasks/{claim.Id}/heartbeat",
+                    new { claim.LeaseToken }, stop.Token);
+                if (res.StatusCode == HttpStatusCode.Conflict) stop.Cancel();   // lease lost
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception ex) { log.LogWarning("Heartbeat failed: {Message}", ex.Message); }
+        }
     }
 }

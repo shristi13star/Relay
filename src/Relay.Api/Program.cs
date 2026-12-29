@@ -1,59 +1,33 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Relay.Application;
 using Relay.Domain;
-using Microsoft.EntityFrameworkCore;
 using Relay.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
-// Add services to the container.
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-builder.Services.AddOpenApi();
-builder.Services.AddDbContext<RelayDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("Relay")));
 
-builder.Services.AddHostedService<SchedulerService>();
+builder.Services.AddOpenApi();
+builder.Services.AddDbContext<RelayDbContext>(o =>
+    o.UseNpgsql(builder.Configuration.GetConnectionString("Relay")));
 builder.Services.AddSingleton<TaskPublisher>();
+builder.Services.AddHostedService<SchedulerService>();
 builder.Services.AddHostedService<OutboxPublisherService>();
+
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-}
+if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
-app.UseHttpsRedirection();
+// ---------- public API ----------
 
-var summaries = new[]
-{
-    "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-};
-
-app.MapGet("/weatherforecast", () =>
-{
-    var forecast =  Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast");
 app.MapPost("/api/v1/workflows", async (WorkflowDefinition def, RelayDbContext db) =>
 {
-    // 1. reject broken workflows
     var error = WorkflowValidator.Validate(def);
     if (error is not null) return Results.BadRequest(new { error });
 
-    // 2. same name again = next version
     var last = await db.WorkflowVersions
         .Where(w => w.Name == def.Name)
         .MaxAsync(w => (int?)w.Version) ?? 0;
 
-    // 3. save
     var saved = new WorkflowVersion
     {
         Id = Guid.NewGuid(), Name = def.Name, Version = last + 1,
@@ -63,6 +37,7 @@ app.MapPost("/api/v1/workflows", async (WorkflowDefinition def, RelayDbContext d
     await db.SaveChangesAsync();
     return Results.Ok(new { saved.Id, saved.Version });
 });
+
 app.MapPost("/api/v1/workflows/{id:guid}/runs", async (Guid id, RelayDbContext db) =>
 {
     var version = await db.WorkflowVersions.FindAsync(id);
@@ -91,45 +66,85 @@ app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext 
 {
     var tasks = await db.TaskRuns.Where(t => t.WorkflowRunId == runId)
         .OrderBy(t => t.TaskKey).ToListAsync();
-    return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString() });
+    return tasks.Select(t => new { t.TaskKey, Status = t.Status.ToString(), t.AttemptCount });
 });
+
+// ---------- worker API ----------
+
 app.MapPost("/internal/v1/tasks/{id:guid}/claim",
     async (Guid id, ClaimRequest req, RelayDbContext db) =>
 {
     var token = Guid.NewGuid();
+    await using var tx = await db.Database.BeginTransactionAsync();
 
-    // only succeeds if the task is still Ready
     var rows = await db.TaskRuns
         .Where(t => t.Id == id && t.Status == TaskRunStatus.Ready)
         .ExecuteUpdateAsync(s => s
             .SetProperty(t => t.Status, TaskRunStatus.Running)
             .SetProperty(t => t.WorkerId, req.WorkerId)
-            .SetProperty(t => t.LeaseToken, token));
-
-    if (rows == 0) return Results.NoContent();   // duplicate or already taken
+            .SetProperty(t => t.LeaseToken, token)
+            .SetProperty(t => t.LeaseExpiresAt, t => DateTime.UtcNow.AddSeconds(15))
+            .SetProperty(t => t.AttemptCount, t => t.AttemptCount + 1));
+    if (rows == 0) return Results.NoContent();
 
     var task = await db.TaskRuns.AsNoTracking().SingleAsync(t => t.Id == id);
+    db.TaskAttempts.Add(new TaskAttempt
+    {
+        Id = Guid.NewGuid(), TaskRunId = id,
+        AttemptNumber = task.AttemptCount, StartedAt = DateTime.UtcNow
+    });
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
     return Results.Ok(new { task.Id, task.TaskKey, LeaseToken = token });
 });
 
-async Task<IResult> Report(Guid id, Guid token, TaskRunStatus result, RelayDbContext db)
+app.MapPost("/internal/v1/tasks/{id:guid}/heartbeat",
+    async (Guid id, ReportRequest req, RelayDbContext db) =>
 {
     var rows = await db.TaskRuns
-        .Where(t => t.Id == id && t.Status == TaskRunStatus.Running && t.LeaseToken == token)
-        .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, result));
+        .Where(t => t.Id == id && t.Status == TaskRunStatus.Running && t.LeaseToken == req.LeaseToken)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.LeaseExpiresAt, t => DateTime.UtcNow.AddSeconds(15)));
     return rows == 1 ? Results.Ok() : Results.Conflict();
+});
+
+async Task<IResult> Report(Guid id, ReportRequest req, bool ok, RelayDbContext db)
+{
+    await using var tx = await db.Database.BeginTransactionAsync();
+
+    var task = await db.TaskRuns.AsNoTracking().SingleOrDefaultAsync(t =>
+        t.Id == id && t.Status == TaskRunStatus.Running && t.LeaseToken == req.LeaseToken);
+    if (task is null) return Results.Conflict();
+
+    var retry = !ok && req.Retryable && task.AttemptCount < RetryPolicy.MaxAttempts;
+    var next = ok ? TaskRunStatus.Succeeded
+             : retry ? TaskRunStatus.RetryWait : TaskRunStatus.Failed;
+    DateTime? availableAt = retry ? DateTime.UtcNow + RetryPolicy.Delay(task.AttemptCount) : null;
+
+    var rows = await db.TaskRuns
+        .Where(t => t.Id == id && t.Status == TaskRunStatus.Running && t.LeaseToken == req.LeaseToken)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(t => t.Status, next)
+            .SetProperty(t => t.AvailableAt, availableAt)
+            .SetProperty(t => t.LeaseToken, (Guid?)null)
+            .SetProperty(t => t.LeaseExpiresAt, (DateTime?)null));
+    if (rows == 0) return Results.Conflict();
+
+    var error = ok ? null : req.Error ?? "Task failed";
+    await db.TaskAttempts
+        .Where(a => a.TaskRunId == id && a.AttemptNumber == task.AttemptCount)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.FinishedAt, DateTime.UtcNow)
+            .SetProperty(a => a.Error, error));
+
+    await tx.CommitAsync();
+    return Results.Ok();
 }
 
 app.MapPost("/internal/v1/tasks/{id:guid}/complete",
-    (Guid id, ReportRequest req, RelayDbContext db) =>
-        Report(id, req.LeaseToken, TaskRunStatus.Succeeded, db));
+    (Guid id, ReportRequest req, RelayDbContext db) => Report(id, req, true, db));
 
 app.MapPost("/internal/v1/tasks/{id:guid}/fail",
-    (Guid id, ReportRequest req, RelayDbContext db) =>
-        Report(id, req.LeaseToken, TaskRunStatus.Failed, db));
-app.Run();
+    (Guid id, ReportRequest req, RelayDbContext db) => Report(id, req, false, db));
 
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
+app.Run();
