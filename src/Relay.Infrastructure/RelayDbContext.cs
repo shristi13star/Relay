@@ -16,7 +16,7 @@ public class RelayDbContext(DbContextOptions<RelayDbContext> options) : DbContex
         b.Entity<OutboxEvent>().HasIndex(x => new { x.PublishedAt, x.CreatedAt });
         b.Entity<WorkflowVersion>(e =>
         {
-            e.HasIndex(x => new { x.Name, x.Version }).IsUnique();
+            e.HasIndex(x => new { x.OwnerId, x.Name, x.Version }).IsUnique();
             e.Property(x => x.DefinitionJson).HasColumnType("jsonb");
         });
         b.Entity<TaskRun>().Property<uint>("RowVersion").IsRowVersion();

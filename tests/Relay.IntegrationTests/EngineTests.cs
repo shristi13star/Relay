@@ -19,6 +19,8 @@ public class EngineTests(WebApplicationFactory<Program> app)
     public async Task Runs_in_order_and_ignores_duplicate_claim()
     {
         var api = app.CreateClient();
+        api.DefaultRequestHeaders.Add("X-Api-Key", "shristi-dev-key");
+        api.DefaultRequestHeaders.Add("X-Worker-Key", "worker-dev-key");
 
         // workflow: a -> b
         var res = await api.PostAsJsonAsync("/api/v1/workflows", new

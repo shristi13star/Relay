@@ -8,6 +8,7 @@ public class WorkflowVersion
     public required string Name { get; set; }
     public int Version { get; set; }
     public required string DefinitionJson { get; set; }
+    public string OwnerId { get; set; } = "";
 }
 
 public class WorkflowRun

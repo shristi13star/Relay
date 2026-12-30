@@ -10,7 +10,11 @@ public record Claim(Guid Id, string TaskKey, Guid LeaseToken);
 
 public class Worker(ILogger<Worker> log) : BackgroundService
 {
-    private readonly HttpClient api = new() { BaseAddress = new Uri("http://localhost:5080") };
+    private readonly HttpClient api = new()
+{
+    BaseAddress = new Uri("http://localhost:5080"),
+    DefaultRequestHeaders = { { "X-Worker-Key", "worker-dev-key" } }
+};
     private readonly string workerId = $"worker-{Environment.ProcessId}";
 
     protected override async Task ExecuteAsync(CancellationToken ct)

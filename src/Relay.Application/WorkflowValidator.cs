@@ -10,6 +10,8 @@ public static class WorkflowValidator
         var tasks = def.Tasks ?? [];
         if (string.IsNullOrWhiteSpace(def.Name)) return "Name is required";
         if (tasks.Count == 0) return "Add at least one task";
+        if (def.Name.Length > 100) return "Name is too long";
+        if (tasks.Count > 100) return "At most 100 tasks";
         if (tasks.Any(t => t is null || string.IsNullOrWhiteSpace(t.Key) || string.IsNullOrWhiteSpace(t.Type)))
             return "Every task needs a key and a type";
 
