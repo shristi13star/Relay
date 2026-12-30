@@ -153,9 +153,18 @@ app.MapGet("/api/v1/runs", async (RelayDbContext db) =>
 
 app.MapGet("/api/v1/runs/{runId:guid}/tasks", async (Guid runId, RelayDbContext db) =>
 {
+    var run = await db.WorkflowRuns.FindAsync(runId);
+    if (run is null) return Results.NotFound();
+    var version = (await db.WorkflowVersions.FindAsync(run.WorkflowVersionId))!;
+    var def = JsonSerializer.Deserialize<WorkflowDefinition>(version.DefinitionJson)!;
+
     var tasks = await db.TaskRuns.Where(t => t.WorkflowRunId == runId)
         .OrderBy(t => t.TaskKey).ToListAsync();
-    return tasks.Select(t => new { t.Id, t.TaskKey, Status = t.Status.ToString(), t.AttemptCount });
+    return Results.Ok(tasks.Select(t => new
+    {
+        t.Id, t.TaskKey, Status = t.Status.ToString(), t.AttemptCount,
+        DependsOn = def.Tasks!.Single(s => s.Key == t.TaskKey).DependsOn ?? new List<string>()
+    }));
 });
 
 app.MapGet("/api/v1/tasks/{taskId:guid}/attempts", async (Guid taskId, RelayDbContext db) =>
@@ -164,4 +173,47 @@ app.MapGet("/api/v1/tasks/{taskId:guid}/attempts", async (Guid taskId, RelayDbCo
         .Select(a => new { a.AttemptNumber, a.StartedAt, a.FinishedAt, a.Error })
         .ToListAsync());
 
+app.MapPost("/api/v1/tasks/{taskId:guid}/retry", async (Guid taskId, RelayDbContext db) =>
+{
+    var task = await db.TaskRuns.FindAsync(taskId);
+    if (task is null) return Results.NotFound();
+    var run = (await db.WorkflowRuns.FindAsync(task.WorkflowRunId))!;
+    if (task.Status != TaskRunStatus.Failed || run.Status == RunStatus.Cancelled)
+        return Results.Conflict(new { error = "Task cannot be retried" });
+
+    task.MoveTo(TaskRunStatus.Ready);
+    run.Status = RunStatus.Running;
+    run.FinishedAt = null;
+    db.OutboxEvents.Add(new OutboxEvent
+        { Id = Guid.NewGuid(), TaskRunId = taskId, CreatedAt = DateTime.UtcNow });
+    await db.SaveChangesAsync();
+    return Results.Ok();
+});
+
+app.MapPost("/api/v1/runs/{runId:guid}/cancel", async (Guid runId, RelayDbContext db) =>
+{
+    var run = await db.WorkflowRuns.FindAsync(runId);
+    if (run is null) return Results.NotFound();
+    if (run.Status != RunStatus.Running) return Results.Conflict(new { error = "Run is not running" });
+
+    var open = await db.TaskRuns.Where(t => t.WorkflowRunId == runId &&
+        t.Status != TaskRunStatus.Succeeded && t.Status != TaskRunStatus.Failed &&
+        t.Status != TaskRunStatus.Blocked && t.Status != TaskRunStatus.Cancelled).ToListAsync();
+    foreach (var t in open)
+    {
+        t.MoveTo(TaskRunStatus.Cancelled);
+        t.LeaseToken = null;
+        t.LeaseExpiresAt = null;
+    }
+    run.Status = RunStatus.Cancelled;
+    run.FinishedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+
+    var ids = open.Select(t => t.Id).ToList();
+    await db.TaskAttempts.Where(a => ids.Contains(a.TaskRunId) && a.FinishedAt == null)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(a => a.FinishedAt, DateTime.UtcNow)
+            .SetProperty(a => a.Error, "Cancelled"));
+    return Results.Ok();
+});
 app.Run();

@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
+import Graph from './Graph'
+type Task = { id: string; taskKey: string; status: string; attemptCount: number; dependsOn: string[] }
+type Attempt = { attemptNumber: number; error: string | null; finishedAt: string | null }
 
-type Task = { id: string; taskKey: string; status: string; attemptCount: number }
-type Attempt = { attemptNumber: number; startedAt: string; finishedAt: string | null; error: string | null }
-
-// fetch a list now, then every 2 seconds
 function usePoll<T>(url: string) {
   const [data, setData] = useState<T[]>([])
   useEffect(() => {
@@ -16,6 +15,11 @@ function usePoll<T>(url: string) {
     return () => clearInterval(timer)
   }, [url])
   return data
+}
+
+async function post(url: string) {
+  const res = await fetch(url, { method: 'POST' })
+  if (!res.ok) alert(`Request failed: ${res.status}`)
 }
 
 function Attempts({ taskId }: { taskId: string }) {
@@ -31,13 +35,17 @@ function Attempts({ taskId }: { taskId: string }) {
   )
 }
 
-export default function RunDetail({ runId }: { runId: string }) {
+export default function RunDetail({ runId, running }: { runId: string; running: boolean }) {
   const tasks = usePoll<Task>(`/api/v1/runs/${runId}/tasks`)
   const [taskId, setTaskId] = useState('')
 
   return (
     <section>
       <h2>Tasks</h2>
+      {running && (
+        <button onClick={() => post(`/api/v1/runs/${runId}/cancel`)}>Cancel run</button>
+      )}
+      {tasks.length > 0 && <Graph tasks={tasks} onSelect={setTaskId} />}
       <table>
         <tbody>
           {tasks.map(t => (
@@ -45,6 +53,11 @@ export default function RunDetail({ runId }: { runId: string }) {
               <td>{t.taskKey}</td>
               <td className={t.status}>{t.status}</td>
               <td>{t.attemptCount} attempt(s)</td>
+              <td>
+                {t.status === 'Failed' && (
+                  <button onClick={() => post(`/api/v1/tasks/${t.id}/retry`)}>Retry</button>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

@@ -8,3 +8,4 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid #333; }
 .RetryWait { color: #fbbf24; }
 tbody tr { cursor: pointer; }
 tbody tr:hover { background: #222; }
+.Cancelled { color: #9ca3af; }

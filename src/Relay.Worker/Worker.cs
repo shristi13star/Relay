@@ -66,6 +66,11 @@ public class Worker(ILogger<Worker> log) : BackgroundService
         {
             error = ex.Message;
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+{
+    log.LogWarning("{Key} stopped: cancelled or lease lost", claim.TaskKey);
+    return;
+}
         finally
         {
             stop.Cancel();

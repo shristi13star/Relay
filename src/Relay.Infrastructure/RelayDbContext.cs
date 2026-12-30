@@ -19,6 +19,8 @@ public class RelayDbContext(DbContextOptions<RelayDbContext> options) : DbContex
             e.HasIndex(x => new { x.Name, x.Version }).IsUnique();
             e.Property(x => x.DefinitionJson).HasColumnType("jsonb");
         });
+        b.Entity<TaskRun>().Property<uint>("RowVersion").IsRowVersion();
+        b.Entity<WorkflowRun>().Property<uint>("RowVersion").IsRowVersion();
         b.Entity<WorkflowRun>(e =>
         {
             e.Property(x => x.Status).HasConversion<string>();

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import RunDetail from './RunDetail'
+
 type Run = { id: string; name: string; status: string; startedAt: string }
 
 export default function App() {
   const [runs, setRuns] = useState<Run[]>([])
   const [error, setError] = useState('')
   const [selected, setSelected] = useState('')
+
   useEffect(() => {
     async function load() {
       try {
@@ -26,7 +28,15 @@ export default function App() {
     <main>
       <h1>Relay</h1>
       {error && <p className="Failed">{error}</p>}
-      {selected && <RunDetail key={selected} runId={selected} />}
+
+      {selected && (
+        <RunDetail
+          key={selected}
+          runId={selected}
+          running={runs.find(r => r.id === selected)?.status === 'Running'}
+        />
+      )}
+
       <table>
         <thead>
           <tr><th>Workflow</th><th>Status</th><th>Started</th></tr>
