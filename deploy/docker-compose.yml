@@ -46,6 +46,7 @@ services:
       ApiUrl: http://api:5080
       Rabbit__Host: rabbitmq
       WorkerKey: worker-dev-key
+      WorkMs: ${WORK_MS:-20000}
     deploy: { replicas: 2 }
     restart: on-failure
     depends_on:

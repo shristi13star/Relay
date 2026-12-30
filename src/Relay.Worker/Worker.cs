@@ -63,7 +63,7 @@ public class Worker(ILogger<Worker> log, IConfiguration config) : BackgroundServ
         string? error = null;
         try
         {
-            await Task.Delay(20000, stop.Token);   // dummy work
+            await Task.Delay(config.GetValue("WorkMs", 20000), stop.Token);
             if (claim.TaskKey.StartsWith("fail")) throw new Exception("Simulated failure");
         }
         catch (Exception ex) when (!stop.IsCancellationRequested)
