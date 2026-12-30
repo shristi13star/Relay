@@ -15,7 +15,7 @@ public class Worker(ILogger<Worker> log, IConfiguration config) : BackgroundServ
     BaseAddress = new Uri(config["ApiUrl"] ?? "http://localhost:5080"),
     DefaultRequestHeaders = { { "X-Worker-Key", config["WorkerKey"] ?? "worker-dev-key" } }
 };
-    private readonly string workerId = $"worker-{Environment.ProcessId}";
+   private readonly string workerId = $"worker-{Environment.MachineName}-{Environment.ProcessId}";
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
