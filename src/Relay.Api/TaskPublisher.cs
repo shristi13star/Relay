@@ -1,7 +1,7 @@
 using System.Text;
 using RabbitMQ.Client;
 
-public class TaskPublisher : IAsyncDisposable
+public class TaskPublisher(IConfiguration config) : IAsyncDisposable
 {
     private IConnection? connection;
     private IChannel? channel;
@@ -10,7 +10,7 @@ public class TaskPublisher : IAsyncDisposable
     {
         if (channel is null)
         {
-            var factory = new ConnectionFactory { HostName = "localhost" };
+            var factory = new ConnectionFactory { HostName = config["Rabbit:Host"] ?? "localhost" };
             connection = await factory.CreateConnectionAsync(ct);
             channel = await connection.CreateChannelAsync(
     new CreateChannelOptions(true, true), cancellationToken: ct);

@@ -7,8 +7,55 @@ services:
       POSTGRES_PASSWORD: local_dev_only
     ports: ["5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "relay", "-d", "relay"]
+      interval: 5s
+      retries: 20
+
   rabbitmq:
     image: rabbitmq:4-management
     ports: ["5672:5672", "15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      retries: 12
+
+  api:
+    build:
+      context: ..
+      args: { PROJECT: Relay.Api }
+    environment:
+      ASPNETCORE_HTTP_PORTS: "5080"
+      ConnectionStrings__Relay: Host=postgres;Database=relay;Username=relay;Password=local_dev_only
+      Rabbit__Host: rabbitmq
+      MigrateOnStart: "true"
+      ApiKeys__shristi-dev-key: shristi
+      ApiKeys__guest-dev-key: guest
+      WorkerKey: worker-dev-key
+    ports: ["5080:5080"]
+    restart: on-failure
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  worker:
+    build:
+      context: ..
+      args: { PROJECT: Relay.Worker }
+    environment:
+      ApiUrl: http://api:5080
+      Rabbit__Host: rabbitmq
+      WorkerKey: worker-dev-key
+    deploy: { replicas: 2 }
+    restart: on-failure
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      api: { condition: service_started }
+
+  web:
+    build: ../web
+    ports: ["3000:80"]
+    depends_on: [api]
+
 volumes:
   pgdata:

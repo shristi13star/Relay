@@ -8,18 +8,18 @@ namespace Relay.Worker;
 
 public record Claim(Guid Id, string TaskKey, Guid LeaseToken);
 
-public class Worker(ILogger<Worker> log) : BackgroundService
+public class Worker(ILogger<Worker> log, IConfiguration config) : BackgroundService
 {
-    private readonly HttpClient api = new()
+   private readonly HttpClient api = new()
 {
-    BaseAddress = new Uri("http://localhost:5080"),
-    DefaultRequestHeaders = { { "X-Worker-Key", "worker-dev-key" } }
+    BaseAddress = new Uri(config["ApiUrl"] ?? "http://localhost:5080"),
+    DefaultRequestHeaders = { { "X-Worker-Key", config["WorkerKey"] ?? "worker-dev-key" } }
 };
     private readonly string workerId = $"worker-{Environment.ProcessId}";
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
-        var factory = new ConnectionFactory { HostName = "localhost" };
+        var factory = new ConnectionFactory { HostName = config["Rabbit:Host"] ?? "localhost" };
         await using var connection = await factory.CreateConnectionAsync(ct);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: ct);
         await channel.QueueDeclareAsync("tasks", durable: true,

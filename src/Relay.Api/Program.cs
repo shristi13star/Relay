@@ -13,8 +13,13 @@ builder.Services.AddSingleton<TaskPublisher>();
 builder.Services.AddHostedService<SchedulerService>();
 builder.Services.AddHostedService<OutboxPublisherService>();
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = 64 * 1024);
-var app = builder.Build();
 
+var app = builder.Build();
+if (app.Configuration.GetValue<bool>("MigrateOnStart"))
+{
+    using var scope = app.Services.CreateScope();
+    scope.ServiceProvider.GetRequiredService<RelayDbContext>().Database.Migrate();
+}
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 
 // ---------- who is calling? ----------
